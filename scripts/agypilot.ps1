@@ -769,6 +769,10 @@ function New-MonitorVignetteWindow {
     $win.Add_SourceInitialized({
         $h = (New-Object System.Windows.Interop.WindowInteropHelper($win)).Handle
         [AgyPilotNative]::MakeClickThrough($h)
+        try {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AgyDisplayAffinity { [DllImport("user32.dll")] public static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity); }' -ErrorAction SilentlyContinue
+            [void][AgyDisplayAffinity]::SetWindowDisplayAffinity($h, 0x00000011)
+        } catch {}
         [void][AgyPilotNative]::SetWindowPos($h, [AgyPilotNative]::HWND_TOPMOST, $b.X, $b.Y, $b.Width, $b.Height, [AgyPilotNative]::SWP_NOACTIVATE)
     }.GetNewClosure())
 
@@ -830,6 +834,7 @@ $script:ripHwnd = [IntPtr]::Zero
 $ripWin.Add_SourceInitialized({
     $script:ripHwnd = (New-Object System.Windows.Interop.WindowInteropHelper($ripWin)).Handle
     [AgyPilotNative]::MakeClickThrough($script:ripHwnd)
+    try { [void][AgyDisplayAffinity]::SetWindowDisplayAffinity($script:ripHwnd, 0x00000011) } catch {}
 })
 
 $script:monWindows = @()
