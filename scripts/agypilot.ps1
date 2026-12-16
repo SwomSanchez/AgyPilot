@@ -55,12 +55,18 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+try {
+    Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class AgyDpiFix { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }' -ErrorAction SilentlyContinue
+    [void][AgyDpiFix]::SetProcessDPIAware()
+} catch {}
 $ScriptDir  = Split-Path -Parent $PSCommandPath
 $DllPath    = Join-Path $ScriptDir 'AgyPilotNative.dll'
 $SrcDir     = Join-Path $ScriptDir 'src'
 $PidFile    = Join-Path $env:TEMP 'agypilot.pid'
 $StateFile  = Join-Path $env:TEMP 'agypilot.json'
 $CancelFile = Join-Path $env:TEMP 'agypilot.cancel'
+$LiveFrameFile = Join-Path $env:TEMP 'agypilot_live.png'
+$LiveFrameTmp  = Join-Path $env:TEMP 'agypilot_live.tmp.png'
 
 if (-not $Lang) {
     $Lang = if ([System.Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'tr') { 'tr' } else { 'en' }
@@ -373,7 +379,7 @@ if ($Action -eq 'start') {
     Write-HudState -Msg $msg -St $State
     if (-not (Test-OverlayRunning)) {
         Start-DetachedOverlay
-        Start-Sleep -Milliseconds 250
+        for ($i = 0; $i -lt 20 -and -not (Test-OverlayRunning); $i++) { Start-Sleep -Milliseconds 25 }
     }
     return
 }
@@ -973,6 +979,7 @@ function Invoke-UserCancel {
 }
 
 # Fast 45ms poll timer with zero-disk-read mtime guard!
+$script:lastFrameAt = [DateTime]::MinValue
 $pollTimer = New-Object System.Windows.Threading.DispatcherTimer
 $pollTimer.Interval = [TimeSpan]::FromMilliseconds(45)
 $pollTimer.Add_Tick({
@@ -1007,6 +1014,14 @@ $pollTimer.Add_Tick({
         $script:stopping = $true
         Start-FadeOutAndClose
         return
+    }
+
+    if (-not $script:cancelled -and -not $script:stopping -and ([DateTime]::UtcNow - $script:lastFrameAt).TotalMilliseconds -ge 500) {
+        $script:lastFrameAt = [DateTime]::UtcNow
+        try {
+            [void][AgyPilotNative]::CapturePrimaryScreen($LiveFrameTmp, 0, 0, 0, 0, 1280)
+            if (Test-Path $LiveFrameTmp) { Move-Item -LiteralPath $LiveFrameTmp -Destination $LiveFrameFile -Force }
+        } catch {}
     }
 
     if (-not $script:cancelled -and -not $script:stopping -and (Test-Path $StateFile)) {
