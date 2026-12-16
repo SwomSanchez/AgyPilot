@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="agyBg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="agyAccent" x1="12" y1="52" x2="52" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ECEFF"/>
+      <stop offset="52%" stop-color="#928BFC"/>
+      <stop offset="100%" stop-color="#EF7AEA"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#agyBg)" stroke="url(#agyAccent)" stroke-width="2.5"/>
+  <!-- Pilot / Cursor Arrow -->
+  <path d="M20 18 L45 29 L33 34 L28 46 Z" fill="url(#agyAccent)"/>
+  <!-- Sparkle -->
+  <path d="M46 14 L47.6 18.4 L52 20 L47.6 21.6 L46 26 L44.4 21.6 L40 20 L44.4 18.4 Z" fill="#6ECEFF"/>
+</svg>
