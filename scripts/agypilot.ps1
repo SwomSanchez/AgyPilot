@@ -122,6 +122,10 @@ function Test-OverlayRunning {
         if ($proc -and -not $proc.HasExited) { return $true }
     }
     Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+    try {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AgyCursorReset { [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni); }' -ErrorAction SilentlyContinue
+        [void][AgyCursorReset]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0)
+    } catch {}
     return $false
 }
 
@@ -400,6 +404,10 @@ if ($Action -eq 'stop') {
         Start-Sleep -Milliseconds 350
     }
     Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+    try {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AgyCursorReset { [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni); }' -ErrorAction SilentlyContinue
+        [void][AgyCursorReset]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0)
+    } catch {}
     return
 }
 
