@@ -41,8 +41,9 @@ namespace AgyPilotApp {
                     } else if (e.Button == Forms.MouseButtons.Left) {
                         Application.Current.Dispatcher.BeginInvoke(new Action(() => {
                             if (_trayMenuWin != null && _trayMenuWin.IsVisible) _trayMenuWin.Hide();
-                            if (!_islandWin.IsVisible) _islandWin.Show();
-                            if (_composerOpen) CloseComposer(); else OpenComposer();
+                            if (!_islandWin.IsVisible) ShowIslandFromTray();
+                            else if (_composerOpen) CloseComposer();
+                            else OpenComposer();
                         }));
                     }
                 };
@@ -164,12 +165,12 @@ namespace AgyPilotApp {
             TextBlock dummy1, dummy2;
 
             stack.Children.Add(MakeTrayMenuItem("\uE70F", tr ? "Adayı aç" : "Open composer", "Ctrl+Shift+Space", false, out dummy1, () => {
-                if (!_islandWin.IsVisible) _islandWin.Show();
-                OpenComposer();
+                if (!_islandWin.IsVisible) ShowIslandFromTray();
+                else OpenComposer();
             }));
 
             stack.Children.Add(MakeTrayMenuItem("\uE890", tr ? "Adayı gizle" : "Hide island", null, false, out _trayToggleLabel, () => {
-                if (_islandWin.IsVisible) _islandWin.Hide(); else { _islandWin.Show(); CenterIsland(); }
+                if (_islandWin.IsVisible) HideIslandToTray(); else ShowIslandFromTray();
             }));
 
             stack.Children.Add(MakeTrayMenuItem("\uE72C", tr ? "Adayı ortala" : "Reset island position", null, false, out dummy2, () => {

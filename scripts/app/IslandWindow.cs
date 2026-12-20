@@ -55,7 +55,7 @@ namespace AgyPilotApp {
                 Background = new SolidColorBrush(Color.FromArgb(234, 15, 19, 29)),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)),
                 BorderThickness = new Thickness(1),
-                Width = 256,
+                Width = 226,
                 Height = 42,
                 ClipToBounds = true
             };
@@ -112,25 +112,18 @@ namespace AgyPilotApp {
             // Right content area holds Rest / Working / Composer rows with smooth transitions
             var contentArea = new Grid { VerticalAlignment = VerticalAlignment.Center };
 
-            // Rest Row (Grid pins close button flush & concentric to right edge)
+            // Rest Row (ultra-clean! close × badge appears on top-right corner on hover just like the living card)
             _restMove = new TranslateTransform(0, 0);
             _restRow = new Grid { VerticalAlignment = VerticalAlignment.Center, RenderTransform = _restMove };
-            _restRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _restRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _hintText = new TextBlock {
                 Text = "Bir şey yaz veya sor...",
                 FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
                 FontSize = 13.5, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
-                VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.IBeam
+                VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.IBeam,
+                Margin = new Thickness(0, 0, 8, 0)
             };
             _hintText.MouseLeftButtonUp += (s, e) => { if (!_islandMovedDuringDrag) OpenComposer(); };
-            Grid.SetColumn(_hintText, 0);
             _restRow.Children.Add(_hintText);
-
-            var closeBtn = MakeIconButton("\uE711", 26, (s, e) => Application.Current.Shutdown());
-            closeBtn.Margin = new Thickness(6, 0, 0, 0);
-            Grid.SetColumn(closeBtn, 1);
-            _restRow.Children.Add(closeBtn);
             contentArea.Children.Add(_restRow);
 
             // Working / Thinking Row (Skydive-style spinner in left slot + label + Stop button pinned flush right)
@@ -364,7 +357,9 @@ namespace AgyPilotApp {
             _sendBtn.MouseLeftButtonUp += (s, e) => SubmitPrompt(_promptBox.Text.Trim());
             actions.Children.Add(_sendBtn);
 
-            var cancelBtn = MakeIconButton("\uE711", 26, (s, e) => CloseComposer());
+            // Back/collapse button in composer (returns to rest state — doesn't quit the app!)
+            var cancelBtn = MakeIconButton("\uE70E", 26, (s, e) => CloseComposer());
+            cancelBtn.ToolTip = _cfg.Lang == "tr" ? "Geri (Esc)" : "Back (Esc)";
             cancelBtn.Margin = new Thickness(4, 0, 0, 0);
             actions.Children.Add(cancelBtn);
             Grid.SetColumn(actions, 1);
@@ -377,6 +372,50 @@ namespace AgyPilotApp {
             pillGrid.Children.Add(outerRow);
             _islandPill.Child = pillGrid;
             pillShadow.Children.Add(_islandPill);
+
+            // Hover-only corner × badge (exact same style as the living card!)
+            var islandHoverClose = new Border {
+                Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(240, 24, 30, 44)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -7, -7, 0),
+                Cursor = Cursors.Hand,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+            islandHoverClose.Child = new TextBlock {
+                Text = "\uE711",
+                FontFamily = new FontFamily("Segoe MDL2 Assets, Segoe Fluent Icons"),
+                FontSize = 9.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            islandHoverClose.MouseEnter += (s, e) => islandHoverClose.Background = new SolidColorBrush(Color.FromArgb(240, 220, 53, 69));
+            islandHoverClose.MouseLeave += (s, e) => islandHoverClose.Background = new SolidColorBrush(Color.FromArgb(240, 24, 30, 44));
+            islandHoverClose.MouseLeftButtonUp += (s, e) => HideIslandToTray();
+            islandHoverClose.ToolTip = _cfg.Lang == "tr" ? "Tepsiye gizle" : "Minimize to tray";
+            pillShadow.Children.Add(islandHoverClose);
+
+            pillShadow.MouseEnter += (s, e) => {
+                if (_composerOpen || _isWorking || (_confirmRow != null && _confirmRow.Visibility == Visibility.Visible)) return;
+                islandHoverClose.IsHitTestVisible = true;
+                islandHoverClose.BeginAnimation(UIElement.OpacityProperty,
+                    new DoubleAnimation(1.0, new Duration(TimeSpan.FromMilliseconds(130))) {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    });
+            };
+            pillShadow.MouseLeave += (s, e) => {
+                islandHoverClose.IsHitTestVisible = false;
+                islandHoverClose.BeginAnimation(UIElement.OpacityProperty,
+                    new DoubleAnimation(0.0, new Duration(TimeSpan.FromMilliseconds(130))) {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    });
+            };
+
             rootStack.Children.Add(pillShadow);
 
             // Smooth click-vs-drag anywhere on the pill so the user can park it anywhere on screen
@@ -520,7 +559,7 @@ namespace AgyPilotApp {
             var dIn = new Duration(TimeSpan.FromMilliseconds(220));
             var dIcon = new Duration(TimeSpan.FromMilliseconds(190));
 
-            double targetW = mode == "composer" ? 460 : (mode == "confirm" ? 460 : (mode == "working" ? 188 : 256));
+            double targetW = mode == "composer" ? 460 : (mode == "confirm" ? 460 : (mode == "working" ? 188 : 226));
             _islandPill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(targetW, dWidth) { EasingFunction = easeExp });
             if (mode == "confirm") {
                 // Measure exact confirmation card height cleanly (title + optional monospace box + button row + padding)
@@ -642,10 +681,137 @@ namespace AgyPilotApp {
             }
         }
 
+        static void HideIslandToTray() {
+            if (!_islandWin.IsVisible) return;
+            _composerOpen = false;
+
+            var easeIn = new ExponentialEase { EasingMode = EasingMode.EaseIn, Exponent = 3.8 };
+            var easeArc = new CubicEase { EasingMode = EasingMode.EaseInOut };
+            var dFadeText = new Duration(TimeSpan.FromMilliseconds(110));
+            var dCollapse = new Duration(TimeSpan.FromMilliseconds(220));
+            var dFly = new Duration(TimeSpan.FromMilliseconds(340));
+
+            double origLeft = _islandWin.Left;
+            double origTop = _islandWin.Top;
+            double origW = _islandPill.ActualWidth > 0 ? _islandPill.ActualWidth : 226;
+
+            // Beat 1: fade row content & collapse pill smoothly into a tiny circle around the Gemini logo
+            _restRow.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, dFadeText) { EasingFunction = easeIn });
+            _workingRow.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, dFadeText) { EasingFunction = easeIn });
+            _composerRow.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, dFadeText) { EasingFunction = easeIn });
+            if (_confirmRow != null) _confirmRow.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, dFadeText) { EasingFunction = easeIn });
+
+            var shrinkPill = new DoubleAnimation(origW, 44.0, dCollapse) { EasingFunction = easeIn };
+            var shrinkH = new DoubleAnimation(_islandPill.ActualHeight > 0 ? _islandPill.ActualHeight : 42.0, 42.0, dCollapse) { EasingFunction = easeIn };
+            shrinkPill.Completed += (o, ev) => {
+                // Beat 2: ONLY the Gemini sparkle orb flies cleanly down into the bottom-right system tray!
+                var scB = Forms.Screen.PrimaryScreen.Bounds;
+                double targetLeft = (scB.Left + scB.Width - 60) * _dpiX - (_islandWin.Width / 2.0);
+                double targetTop = (scB.Top + scB.Height - 28) * _dpiY - 24;
+
+                var sc = new ScaleTransform(1.0, 1.0);
+                _islandPill.RenderTransformOrigin = new Point(0.5, 0.5);
+                _islandPill.RenderTransform = sc;
+
+                var fo = new DoubleAnimation(1.0, 0.0, dFly) { EasingFunction = easeIn };
+                fo.Completed += (o2, ev2) => {
+                    _islandWin.Hide();
+                    // Reset every animated property cleanly for the next ShowIslandFromTray()
+                    _islandWin.BeginAnimation(Window.LeftProperty, null);
+                    _islandWin.BeginAnimation(Window.TopProperty, null);
+                    _islandWin.Left = origLeft;
+                    _islandWin.Top = origTop;
+                    _islandPill.BeginAnimation(UIElement.OpacityProperty, null);
+                    _islandPill.BeginAnimation(FrameworkElement.WidthProperty, null);
+                    _islandPill.BeginAnimation(FrameworkElement.HeightProperty, null);
+                    _islandPill.Opacity = 1.0;
+                    _islandPill.Width = 226;
+                    _islandPill.Height = 42;
+                    _islandPill.RenderTransform = null;
+                    _restRow.BeginAnimation(UIElement.OpacityProperty, null);
+                    _restRow.Opacity = 1.0;
+                    _workingRow.BeginAnimation(UIElement.OpacityProperty, null);
+                    _composerRow.BeginAnimation(UIElement.OpacityProperty, null);
+                    if (_confirmRow != null) _confirmRow.BeginAnimation(UIElement.OpacityProperty, null);
+                };
+                _islandPill.BeginAnimation(UIElement.OpacityProperty, fo);
+                sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.42, dFly) { EasingFunction = easeArc });
+                sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.42, dFly) { EasingFunction = easeArc });
+                _islandWin.BeginAnimation(Window.LeftProperty, new DoubleAnimation(origLeft, targetLeft, dFly) { EasingFunction = easeArc });
+                _islandWin.BeginAnimation(Window.TopProperty, new DoubleAnimation(origTop, targetTop, dFly) { EasingFunction = easeArc });
+            };
+            _islandPill.BeginAnimation(FrameworkElement.WidthProperty, shrinkPill);
+            _islandPill.BeginAnimation(FrameworkElement.HeightProperty, shrinkH);
+        }
+
+        static void ShowIslandFromTray() {
+            // Exact reverse of HideIslandToTray(): Gemini orb flies up from bottom-right tray -> unfurls into full island!
+            _islandWin.BeginAnimation(Window.LeftProperty, null);
+            _islandWin.BeginAnimation(Window.TopProperty, null);
+            _islandPill.BeginAnimation(UIElement.OpacityProperty, null);
+            _islandPill.BeginAnimation(FrameworkElement.WidthProperty, null);
+            _islandPill.BeginAnimation(FrameworkElement.HeightProperty, null);
+            _restRow.BeginAnimation(UIElement.OpacityProperty, null);
+
+            if (!_islandWin.IsVisible) {
+                if (!_islandCustomPos) CenterIsland();
+                _islandWin.Show();
+            } else {
+                // Already visible: just ensure clean reset
+                _islandPill.Opacity = 1.0;
+                _islandPill.Width = 226;
+                _islandPill.Height = 42;
+                _islandPill.RenderTransform = null;
+                _restRow.Opacity = 1.0;
+                return;
+            }
+
+            double destLeft = _islandWin.Left;
+            double destTop = _islandWin.Top;
+            var scB = Forms.Screen.PrimaryScreen.Bounds;
+            double startLeft = (scB.Left + scB.Width - 60) * _dpiX - (_islandWin.Width / 2.0);
+            double startTop = (scB.Top + scB.Height - 28) * _dpiY - 24;
+
+            var sc = new ScaleTransform(0.42, 0.42);
+            _islandPill.RenderTransformOrigin = new Point(0.5, 0.5);
+            _islandPill.RenderTransform = sc;
+            _islandPill.Width = 44;
+            _islandPill.Height = 42;
+            _islandPill.Opacity = 0.0;
+            _restRow.Opacity = 0.0;
+            _islandWin.Left = startLeft;
+            _islandWin.Top = startTop;
+
+            var easeArc = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var easeExp = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 5.0 };
+            var dFly = new Duration(TimeSpan.FromMilliseconds(320));
+            var dUnfurl = new Duration(TimeSpan.FromMilliseconds(280));
+            var dText = new Duration(TimeSpan.FromMilliseconds(200));
+
+            _islandPill.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(180))) { EasingFunction = easeArc });
+            sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.42, 1.0, dFly) { EasingFunction = easeArc });
+            sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.42, 1.0, dFly) { EasingFunction = easeArc });
+            _islandWin.BeginAnimation(Window.LeftProperty, new DoubleAnimation(startLeft, destLeft, dFly) { EasingFunction = easeArc });
+            var flyTop = new DoubleAnimation(startTop, destTop, dFly) { EasingFunction = easeArc };
+            flyTop.Completed += (o, ev) => {
+                // Beat 2: unfurl glass pill smoothly from the Gemini orb & fade in label
+                _islandWin.BeginAnimation(Window.LeftProperty, null);
+                _islandWin.BeginAnimation(Window.TopProperty, null);
+                _islandWin.Left = destLeft;
+                _islandWin.Top = destTop;
+                _islandPill.RenderTransform = null;
+                double wTarget = _composerOpen ? 460 : (_isWorking ? 188 : 226);
+                _islandPill.BeginAnimation(FrameworkElement.WidthProperty, new DoubleAnimation(44.0, wTarget, dUnfurl) { EasingFunction = easeExp });
+                if (!_composerOpen && !_isWorking) {
+                    _restRow.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, dText) { BeginTime = TimeSpan.FromMilliseconds(60), EasingFunction = easeExp });
+                }
+            };
+            _islandWin.BeginAnimation(Window.TopProperty, flyTop);
+        }
+
         static void OpenComposer() {
             if (!_islandWin.IsVisible) {
-                _islandWin.Show();
-                CenterIsland();
+                ShowIslandFromTray();
             }
             if (_composerOpen) { _promptBox.Focus(); return; }
             _isWorking = false;
