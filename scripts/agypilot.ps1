@@ -390,6 +390,15 @@ function Invoke-Step {
         }
         'scroll' {
             Ensure-AgyPilotNative
+            if ($STitle) {
+                $ctr = [AgyPilotNative]::GetWindowCenter($STitle)
+                if ($ctr) { $SX = $ctr[0]; $SY = $ctr[1] }
+            } elseif ($SX -le 0 -and $SY -le 0) {
+                $cur = [System.Windows.Forms.Cursor]::Position
+                $SX = $cur.X; $SY = $cur.Y
+            }
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-HudState -Msg $Msg -St $St -CursorX $SX -CursorY $SY -CursorAt $nowMs
             [AgyPilotNative]::GlideTo($SX, $SY, $SGlide)
             Assert-NotCancelled
             [AgyPilotNative]::SendScroll($SX, $SY, $SDelta)

@@ -109,6 +109,8 @@ namespace AgyPilotApp {
             return row;
         }
 
+        private static long _lastTrayCloseMs = 0;
+
         static void BuildTrayMenuWindow() {
             bool tr = _cfg.Lang == "tr";
             _trayMenuWin = new Window {
@@ -122,7 +124,10 @@ namespace AgyPilotApp {
                 WindowStartupLocation = WindowStartupLocation.Manual
             };
             _trayMenuWin.SourceInitialized += (s, e) => Win32.MakeToolWindow(new WindowInteropHelper(_trayMenuWin).Handle);
-            _trayMenuWin.Deactivated += (s, e) => _trayMenuWin.Hide();
+            _trayMenuWin.Deactivated += (s, e) => {
+                _lastTrayCloseMs = Environment.TickCount;
+                _trayMenuWin.Hide();
+            };
             _trayMenuWin.KeyDown += (s, e) => { if (e.Key == Key.Escape) _trayMenuWin.Hide(); };
 
             _trayMenuScale = new ScaleTransform(0.94, 0.94);
@@ -201,6 +206,8 @@ namespace AgyPilotApp {
 
         static void ShowTrayMenu(int pxX, int pxY) {
             if (_trayMenuWin == null) return;
+            if (_trayMenuWin.IsVisible) { _trayMenuWin.Hide(); return; }
+            if (unchecked(Environment.TickCount - (int)_lastTrayCloseMs) < 180) return;
             bool tr = _cfg.Lang == "tr";
             if (_trayToggleLabel != null) {
                 _trayToggleLabel.Text = _islandWin.IsVisible
@@ -221,12 +228,22 @@ namespace AgyPilotApp {
             _trayMenuWin.Left = Math.Max(minX, Math.Min(maxX, wx));
             _trayMenuWin.Top = Math.Max(minY, Math.Min(maxY, wy));
 
+            // Set initial animation state BEFORE Show() so frame 1 never flashes at 100% opacity!
+            var wrap = (UIElement)_trayMenuWin.Content;
+            wrap.BeginAnimation(UIElement.OpacityProperty, null);
+            _trayMenuScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            _trayMenuScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            _trayMenuMove.BeginAnimation(TranslateTransform.YProperty, null);
+            wrap.Opacity = 0.0;
+            _trayMenuScale.ScaleX = 0.94;
+            _trayMenuScale.ScaleY = 0.94;
+            _trayMenuMove.Y = 7.0;
+
             _trayMenuWin.Show();
             _trayMenuWin.Activate();
 
             var ease = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 5.0 };
-            var d = new Duration(TimeSpan.FromMilliseconds(170));
-            var wrap = (UIElement)_trayMenuWin.Content;
+            var d = new Duration(TimeSpan.FromMilliseconds(165));
             wrap.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, d) { EasingFunction = ease });
             _trayMenuScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, d) { EasingFunction = ease });
             _trayMenuScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, d) { EasingFunction = ease });
