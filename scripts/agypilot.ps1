@@ -16,7 +16,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('start', 'status', 'stop', 'move', 'click', 'drag', 'scroll', 'type', 'hotkey', 'focus', 'maximize', 'waitwindow', 'windows', 'ui', 'uiclick', 'uiinvoke', 'uiset', 'guard', 'waitchange', 'screenshot', 'gridshot', 'polylines', 'paintplan', 'batch', '_overlay')]
+    [ValidateSet('start', 'app', 'wait', 'confirm', 'status', 'say', 'draw', 'overlay', 'stop', 'move', 'click', 'drag', 'scroll', 'type', 'hotkey', 'focus', 'maximize', 'waitwindow', 'windows', 'ui', 'uiclick', 'uiinvoke', 'uiset', 'guard', 'waitchange', 'screenshot', 'gridshot', 'polylines', 'paintplan', 'batch', '_overlay')]
     [string]$Action,
 
     [string]$Message = '',
@@ -51,7 +51,18 @@ param(
     [switch]$DoubleClick,
     [switch]$RightClick,
     [switch]$UseSendKeys,
-    [string]$Lang = ''
+    [string]$Lang = '',
+    [ValidateSet('auto', 'cursor', 'center', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right')]
+    [string]$Position = 'auto',
+    [int]$DurationMs = 3600,
+    [ValidateSet('arrow', 'line', 'box', 'circle', 'clear')]
+    [string]$Shape = 'arrow',
+    [string]$Color = '',
+    [ValidateSet('on', 'off')]
+    [string]$Mode = 'on',
+    [string]$Detail = '',
+    [switch]$Real,
+    [switch]$Sticky
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,12 +108,40 @@ function Read-HudState {
 }
 
 function Write-HudState {
-    param([string]$Msg, [string]$St, [long]$RippleAt = 0)
+    param(
+        [string]$Msg,
+        [string]$St,
+        [long]$RippleAt = 0,
+        [string]$SayText = '',
+        [string]$SayPos = 'auto',
+        [int]$SayX = 0,
+        [int]$SayY = 0,
+        [int]$SayDurationMs = 3600,
+        [long]$SayAt = 0,
+        [bool]$SaySticky = $false,
+        [int]$CursorX = -1,
+        [int]$CursorY = -1,
+        [long]$CursorAt = 0
+    )
     $ht = Read-HudState
     if ($Msg) { $ht['message'] = $Msg } elseif (-not $ht.ContainsKey('message')) { $ht['message'] = $DefaultThinkingText }
     if ($St)  { $ht['state']   = $St }  elseif (-not $ht.ContainsKey('state'))   { $ht['state']   = 'working' }
     $ht['updatedAt'] = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     if ($RippleAt -gt 0) { $ht['rippleAt'] = $RippleAt }
+    if ($CursorAt -gt 0 -and $CursorX -ge 0 -and $CursorY -ge 0) {
+        $ht['cursorX']  = $CursorX
+        $ht['cursorY']  = $CursorY
+        $ht['cursorAt'] = $CursorAt
+    }
+    if ($SayAt -gt 0 -and $SayText) {
+        $ht['say']           = $SayText
+        $ht['sayPos']        = $SayPos
+        $ht['sayX']          = $SayX
+        $ht['sayY']          = $SayY
+        $ht['sayDurationMs'] = $SayDurationMs
+        $ht['sayAt']         = $SayAt
+        $ht['saySticky']     = $SaySticky
+    }
     $payload = $ht | ConvertTo-Json -Compress
     [System.IO.File]::WriteAllText($StateFile, $payload, [System.Text.Encoding]::UTF8)
 }
@@ -121,7 +160,7 @@ function Test-OverlayRunning {
         $proc = Get-Process -Id ([int]$rawPid) -ErrorAction SilentlyContinue
         if ($proc -and -not $proc.HasExited) { return $true }
     }
-    Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path $PidFile) { Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue }
     try {
         Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AgyCursorReset { [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni); }' -ErrorAction SilentlyContinue
         [void][AgyCursorReset]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0)
@@ -173,12 +212,14 @@ function Invoke-Step {
         [int[]]$SCoords = @(),
         [int]$SPointDelay = 1,
         [int]$SW = 0,
-        [int]$SH = 0
+        [int]$SH = 0,
+        [string]$SPos = 'auto',
+        [int]$SDur = 3600
     )
     Assert-NotCancelled
-    if ($Msg) { Write-HudState -Msg $Msg -St $St }
+    if ($Msg -and $Op -ne 'say') { Write-HudState -Msg $Msg -St $St }
 
-    if ($SExpected -and $Op -notin @('guard', 'status', 'sleep', 'windows', 'launch', 'waitwindow')) {
+    if ($SExpected -and $Op -notin @('guard', 'status', 'say', 'sleep', 'windows', 'launch', 'waitwindow')) {
         Ensure-AgyPilotNative
         $guardRes = [AgyPilotNative]::VerifyTargetContext($SExpected, $SAllowModal)
         if ($guardRes -ne 'OK') {
@@ -189,6 +230,15 @@ function Invoke-Step {
 
     switch ($Op) {
         'status' { return }
+        'say' {
+            $sayMsg = if ($Msg) { $Msg } else { $SText }
+            if ($sayMsg) {
+                $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                Write-HudState -St $St -SayText $sayMsg -SayPos $SPos -SayX $SX -SayY $SY -SayDurationMs $SDur -SayAt $now
+                if (-not (Test-OverlayRunning)) { Start-DetachedOverlay }
+            }
+            return
+        }
         'sleep'  { if ($SSleep -gt 0) { Start-Sleep -Milliseconds $SSleep }; return }
         'launch' {
             Start-Process explorer.exe $STarget
@@ -215,7 +265,9 @@ function Invoke-Step {
                 $ctr = [AgyPilotNative]::GetWindowCenter($STitle)
                 if ($ctr) { $SX = $ctr[0]; $SY = $ctr[1] }
             }
-            [AgyPilotNative]::GlideTo($SX, $SY, $SGlide)
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-HudState -Msg $Msg -St $St -CursorX $SX -CursorY $SY -CursorAt $nowMs
+            if ($Real) { [AgyPilotNative]::GlideTo($SX, $SY, $SGlide) }
             Write-Output "Moved to ($SX, $SY)"
             return
         }
@@ -235,9 +287,11 @@ function Invoke-Step {
                 if ($SX -eq 0 -and $SY -eq 0 -and $ctr) { $SX = $ctr[0]; $SY = $ctr[1] }
                 Start-Sleep -Milliseconds 100
             }
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Write-HudState -Msg $Msg -St $St -CursorX $SX -CursorY $SY -CursorAt $nowMs
             [AgyPilotNative]::GlideTo($SX, $SY, $SGlide)
             Assert-NotCancelled
-            Write-HudState -Msg $Msg -St $St -RippleAt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+            Write-HudState -Msg $Msg -St $St -RippleAt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) -CursorX $SX -CursorY $SY -CursorAt ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
             [AgyPilotNative]::SendMouseClick($SX, $SY, $SRight, $SDbl)
             Write-Output "Clicked ($SX, $SY)"
             return
@@ -388,9 +442,141 @@ if ($Action -eq 'start') {
     return
 }
 
+if ($Action -eq 'wait') {
+    # Blocks until the user submits a prompt in the AgyPilot.exe island, prints it, exits.
+    # Run as a background task: the agent is woken with the prompt as if the user typed it in chat.
+    $promptFile = Join-Path $env:TEMP 'agypilot_prompt.json'
+    $last = 0
+    if (Test-Path $promptFile) { try { $last = [long]((Get-Content $promptFile -Raw -Encoding UTF8 | ConvertFrom-Json).submittedAt) } catch {} }
+    $deadline = [DateTime]::UtcNow.AddMinutes(25)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (-not (Get-Process AgyPilot -ErrorAction SilentlyContinue)) { Write-Output 'AGYPILOT_CLOSED'; return }
+        if (Test-Path $promptFile) {
+            try { $o = Get-Content $promptFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $o = $null }
+            if ($o -and $o.submittedAt -and [long]$o.submittedAt -gt $last) {
+                Write-Output "AGYPILOT_PROMPT: $($o.prompt)"
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Write-Output 'AGYPILOT_WAIT_TIMEOUT'
+    return
+}
+if ($Action -eq 'app') {
+    $exe = Join-Path $ScriptDir 'app\AgyPilot.exe'
+    if (-not (Test-Path $exe)) { throw 'AgyPilot.exe not found; build scripts\app\AgyPilot.cs with csc.exe' }
+    if (-not (Get-Process AgyPilot -ErrorAction SilentlyContinue)) {
+        Start-Process explorer.exe $exe
+        for ($i = 0; $i -lt 40 -and -not (Get-Process AgyPilot -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+    }
+    Write-Output 'AgyPilot.exe running. Next: run -Action wait as a background task to receive island prompts.'
+    return
+}
+
 if ($Action -eq 'status') {
     Write-HudState -Msg $Message -St $State
     if (-not (Test-OverlayRunning)) { Start-DetachedOverlay }
+    return
+}
+
+if ($Action -eq 'confirm') {
+    $ConfirmFile = Join-Path $env:TEMP 'agypilot_confirm.json'
+    $msg = if ($Message) { $Message } else { $Text }
+    if (-not $msg) { throw 'Use -Message "..." with -Action confirm' }
+    $startMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $payload = @{}
+    if (Test-Path $StateFile) {
+        try {
+            $existing = [System.IO.File]::ReadAllText($StateFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            foreach ($prop in $existing.PSObject.Properties) { $payload[$prop.Name] = $prop.Value }
+        } catch {}
+    }
+    $payload['confirm'] = $msg
+    $payload['confirmDetail'] = $Detail
+    $payload['confirmAt'] = $startMs
+    $payload['updatedAt'] = $startMs
+    $json = $payload | ConvertTo-Json -Compress -Depth 4
+    $tmp = "$StateFile.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, [System.Text.Encoding]::UTF8)
+    Move-Item -LiteralPath $tmp -Destination $StateFile -Force
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (Test-Path $ConfirmFile) {
+            try {
+                $resp = [System.IO.File]::ReadAllText($ConfirmFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                if ([long]$resp.respondedAt -ge $startMs) {
+                    if ($resp.approved) { Write-Output 'AGYPILOT_CONFIRM: yes' } else { Write-Output 'AGYPILOT_CONFIRM: no' }
+                    return
+                }
+            } catch {}
+        }
+        Start-Sleep -Milliseconds 120
+    }
+    Write-Output 'AGYPILOT_CONFIRM: timeout'
+    return
+}
+
+if ($Action -eq 'overlay') {
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $payload = @{}
+    if (Test-Path $StateFile) {
+        try {
+            $existing = [System.IO.File]::ReadAllText($StateFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            foreach ($prop in $existing.PSObject.Properties) { $payload[$prop.Name] = $prop.Value }
+        } catch {}
+    }
+    $payload['overlayGlow'] = ($Mode -eq 'on')
+    $payload['overlayGlowAt'] = $now
+    $payload['state'] = $State
+    $payload['updatedAt'] = $now
+    $json = $payload | ConvertTo-Json -Compress -Depth 4
+    $tmp = "$StateFile.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, [System.Text.Encoding]::UTF8)
+    Move-Item -LiteralPath $tmp -Destination $StateFile -Force
+    return
+}
+
+if ($Action -eq 'draw') {
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $payload = @{}
+    if (Test-Path $StateFile) {
+        try {
+            $existing = [System.IO.File]::ReadAllText($StateFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+            foreach ($prop in $existing.PSObject.Properties) { $payload[$prop.Name] = $prop.Value }
+        } catch {}
+    }
+    $payload['drawAt'] = $now
+    $payload['draw'] = @{
+        shape      = $Shape
+        x          = $X
+        y          = $Y
+        x2         = $X2
+        y2         = $Y2
+        w          = $W
+        h          = $H
+        durationMs = $DurationMs
+        color      = $Color
+    }
+    $payload['updatedAt'] = $now
+    $json = $payload | ConvertTo-Json -Compress -Depth 4
+    $tmp = "$StateFile.tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, [System.Text.Encoding]::UTF8)
+    Move-Item -LiteralPath $tmp -Destination $StateFile -Force
+    return
+}
+
+if ($Action -eq 'say') {
+    Remove-Item $CancelFile -Force -ErrorAction SilentlyContinue
+    $sayMsg = if ($Message) { $Message } else { $Text }
+    if (-not $sayMsg) { throw 'Use -Message "..." with -Action say' }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    Write-HudState -St $State -SayText $sayMsg -SayPos $Position -SayX $X -SayY $Y -SayDurationMs $DurationMs -SayAt $now -SaySticky ([bool]$Sticky)
+    if (-not (Test-OverlayRunning)) {
+        Start-DetachedOverlay
+        for ($i = 0; $i -lt 20 -and -not (Test-OverlayRunning); $i++) { Start-Sleep -Milliseconds 25 }
+    }
     return
 }
 
@@ -403,7 +589,7 @@ if ($Action -eq 'stop') {
         Write-HudState -Msg $Message -St 'stopping'
         Start-Sleep -Milliseconds 350
     }
-    Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path $PidFile) { Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue }
     try {
         Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AgyCursorReset { [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni); }' -ErrorAction SilentlyContinue
         [void][AgyCursorReset]::SystemParametersInfo(0x0057, 0, [IntPtr]::Zero, 0)
@@ -445,7 +631,9 @@ if ($Action -eq 'batch') {
             -SCoords $(if ($s.coords) { [int[]]$s.coords } else { @() }) `
             -SPointDelay $(if ($null -ne $s.delayMs) { [int]$s.delayMs } else { 1 }) `
             -SW $(if ($null -ne $s.w) { [int]$s.w } else { 0 }) `
-            -SH $(if ($null -ne $s.h) { [int]$s.h } else { 0 })
+            -SH $(if ($null -ne $s.h) { [int]$s.h } else { 0 }) `
+            -SPos $(if ($s.position) { [string]$s.position } else { 'auto' }) `
+            -SDur $(if ($null -ne $s.durationMs) { [int]$s.durationMs } else { 3600 })
     }
     return
 }
@@ -600,6 +788,111 @@ function New-MonitorVignetteWindow {
                 </StackPanel>
             </Border>
         </Border>
+        <Canvas x:Name="LivingCanvas" IsHitTestVisible="False">
+            <Grid x:Name="LivingCard"
+                  MaxWidth="390"
+                  MinWidth="150"
+                  Opacity="0"
+                  Visibility="Collapsed"
+                  IsHitTestVisible="False"
+                  RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="LivingScale" ScaleX="0.94" ScaleY="0.94"/>
+                        <TranslateTransform x:Name="LivingMove" X="0" Y="12"/>
+                    </TransformGroup>
+                </Grid.RenderTransform>
+                <!-- Separate shadow layer so rounded glass border stays razor sharp -->
+                <Border CornerRadius="20" Background="#01000000">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" BlurRadius="32" ShadowDepth="10" Opacity="0.48"/>
+                    </Border.Effect>
+                </Border>
+                <!-- Single clean glass body -->
+                <Border CornerRadius="20"
+                        Background="#E8111621"
+                        BorderBrush="#2EFFFFFF"
+                        BorderThickness="1">
+                    <Grid>
+                        <!-- Inset specular highlight (never clips/breaks rounded corners) -->
+                        <Rectangle Height="1" Margin="20,0,20,0" VerticalAlignment="Top" Opacity="0.72">
+                            <Rectangle.Fill>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#00FFFFFF" Offset="0.0"/>
+                                    <GradientStop Color="#70FFFFFF" Offset="0.5"/>
+                                    <GradientStop Color="#00FFFFFF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Rectangle.Fill>
+                        </Rectangle>
+                        <StackPanel Orientation="Horizontal" Margin="19,14,22,15" VerticalAlignment="Center">
+                            <Grid Width="18" Height="18" Margin="0,2,12,0" VerticalAlignment="Top">
+                                <Ellipse Width="18" Height="18" Opacity="0.32">
+                                    <Ellipse.Fill>
+                                        <RadialGradientBrush>
+                                            <GradientStop x:Name="LivingAuraStop" Color="#FF6ECEFF" Offset="0.0"/>
+                                            <GradientStop Color="#00000000" Offset="1.0"/>
+                                        </RadialGradientBrush>
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                                <Path Width="14" Height="14" Stretch="Uniform"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      RenderTransformOrigin="0.5,0.5"
+                                      Data="M 10.95,2.1 C 11.35,0.55 12.65,0.55 13.05,2.1 C 14.3,7.5 16.5,9.7 21.9,10.95 C 23.45,11.35 23.45,12.65 21.9,13.05 C 16.5,14.3 14.3,16.5 13.05,21.9 C 12.65,23.45 11.35,23.45 10.95,21.9 C 9.7,16.5 7.5,14.3 2.1,13.05 C 0.55,12.65 0.55,11.35 2.1,10.95 C 7.5,9.7 9.7,7.5 10.95,2.1 Z">
+                                    <Path.RenderTransform>
+                                        <TransformGroup>
+                                            <ScaleTransform x:Name="LivingDotScale" ScaleX="1" ScaleY="1"/>
+                                            <RotateTransform x:Name="LivingDotRot" Angle="0"/>
+                                        </TransformGroup>
+                                    </Path.RenderTransform>
+                                    <Path.Fill>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop x:Name="LivingDotC0" Color="#FF6ECEFF" Offset="0.0"/>
+                                            <GradientStop x:Name="LivingDotC1" Color="#FF928BFC" Offset="0.52"/>
+                                            <GradientStop x:Name="LivingDotC2" Color="#FFEF7AEA" Offset="1.0"/>
+                                        </LinearGradientBrush>
+                                    </Path.Fill>
+                                </Path>
+                            </Grid>
+                            <TextBlock x:Name="LivingText"
+                                       MaxWidth="320"
+                                       Text=""
+                                       TextWrapping="Wrap"
+                                       LineHeight="22"
+                                       FontFamily="Segoe UI Variable Text, Segoe UI"
+                                       FontSize="14.5"
+                                       FontWeight="Normal"
+                                       Foreground="#F1F5F9"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+            <!-- Virtual Gemini Sparkle Cursor (no tag box, user's real cursor stays untouched) -->
+            <Grid x:Name="VirtualCursor" Width="30" Height="30" Opacity="0" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                <Grid.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="VCurScale" ScaleX="1" ScaleY="1"/>
+                    </TransformGroup>
+                </Grid.RenderTransform>
+                <Grid.Effect>
+                    <DropShadowEffect x:Name="VCurGlow" Color="#6366F1" BlurRadius="14" ShadowDepth="0" Opacity="0.58"/>
+                </Grid.Effect>
+                <Path Width="26" Height="26" Stretch="Uniform"
+                      Data="M 10.95,2.1 C 11.35,0.55 12.65,0.55 13.05,2.1 C 14.3,7.5 16.5,9.7 21.9,10.95 C 23.45,11.35 23.45,12.65 21.9,13.05 C 16.5,14.3 14.3,16.5 13.05,21.9 C 12.65,23.45 11.35,23.45 10.95,21.9 C 9.7,16.5 7.5,14.3 2.1,13.05 C 0.55,12.65 0.55,11.35 2.1,10.95 C 7.5,9.7 9.7,7.5 10.95,2.1 Z"
+                      Stroke="#DDFFFFFF" StrokeThickness="0.6" StrokeLineJoin="Round">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <LinearGradientBrush.RelativeTransform>
+                                <RotateTransform x:Name="VCurGradRot" Angle="0" CenterX="0.5" CenterY="0.5"/>
+                            </LinearGradientBrush.RelativeTransform>
+                            <GradientStop x:Name="VCurC0" Color="#FF6ECEFF" Offset="0.0"/>
+                            <GradientStop x:Name="VCurC1" Color="#FF928BFC" Offset="0.52"/>
+                            <GradientStop x:Name="VCurC2" Color="#FFEF7AEA" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                </Path>
+            </Grid>
+        </Canvas>
 "@
     } else { '' }
 
@@ -858,6 +1151,23 @@ $StatusText     = $primaryWin.FindName('StatusText')
 $TextMove       = $primaryWin.FindName('TextMove')
 $TextShimmer    = $primaryWin.FindName('TextShimmer')
 $StopButton     = $primaryWin.FindName('StopButton')
+$LivingCard     = $primaryWin.FindName('LivingCard')
+$LivingScale    = $primaryWin.FindName('LivingScale')
+$LivingMove     = $primaryWin.FindName('LivingMove')
+$LivingText     = $primaryWin.FindName('LivingText')
+$LivingAuraStop = $primaryWin.FindName('LivingAuraStop')
+$LivingDotScale = $primaryWin.FindName('LivingDotScale')
+$LivingDotRot   = $primaryWin.FindName('LivingDotRot')
+$LivingDotC0    = $primaryWin.FindName('LivingDotC0')
+$LivingDotC1    = $primaryWin.FindName('LivingDotC1')
+$LivingDotC2    = $primaryWin.FindName('LivingDotC2')
+$VirtualCursor  = $primaryWin.FindName('VirtualCursor')
+$VCurScale      = $primaryWin.FindName('VCurScale')
+$VCurGradRot    = $primaryWin.FindName('VCurGradRot')
+$VCurGlow       = $primaryWin.FindName('VCurGlow')
+$VCurC0         = $primaryWin.FindName('VCurC0')
+$VCurC1         = $primaryWin.FindName('VCurC1')
+$VCurC2         = $primaryWin.FindName('VCurC2')
 
 $themes = @{
     'working' = @{
@@ -907,8 +1217,12 @@ function Apply-Theme {
         $m.dotTex.Color = $th.dotTex
     }
     $SparkStop0.Color = $th.c0; $SparkStop1.Color = $th.c1; $SparkStop2.Color = $th.c2
+    $LivingDotC0.Color = $th.c0; $LivingDotC1.Color = $th.c1; $LivingDotC2.Color = $th.c2
+    $LivingAuraStop.Color = $th.c0
+    $VCurC0.Color = $th.c0; $VCurC1.Color = $th.c1; $VCurC2.Color = $th.c2
+    $VCurGlow.Color = $th.c1
     $RippleBrush.Color = $th.c0
-    [AgyPilotNative]::ApplyGeminiAnimatedCursor($st, $env:TEMP)
+    # Virtual Gemini sparkle cursor replaces system cursor hijacking (user's real cursor stays untouched)
 }
 
 function Set-LivingStatusText {
@@ -933,6 +1247,216 @@ function Set-LivingStatusText {
 
 $script:ripHalfPxX = 40
 $script:ripHalfPxY = 40
+$script:dpiScaleX = 1.0
+$script:dpiScaleY = 1.0
+$script:lastSayAt = 0
+$script:lastCursorAt = 0
+$script:vCurState = @{ active = $false; x = 0.0; y = 0.0; tx = 0.0; ty = 0.0; idleTicks = 0 }
+
+function Move-VirtualCursorTarget {
+    param([int]$PxX, [int]$PxY)
+    if (-not $VirtualCursor) { return }
+    $nx = ($PxX * $script:dpiScaleX) - $primaryWin.Left
+    $ny = ($PxY * $script:dpiScaleY) - $primaryWin.Top
+    if (-not $script:vCurState.active) {
+        $script:vCurState.x = $nx; $script:vCurState.y = $ny
+        [System.Windows.Controls.Canvas]::SetLeft($VirtualCursor, $nx - 15)
+        [System.Windows.Controls.Canvas]::SetTop($VirtualCursor, $ny - 15)
+        $VirtualCursor.Visibility = [System.Windows.Visibility]::Visible
+        $ease = New-Object System.Windows.Media.Animation.CubicEase; $ease.EasingMode = 'EaseOut'
+        $f = [System.Windows.Media.Animation.DoubleAnimation]::new(0.0, 1.0, [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(220))); $f.EasingFunction = $ease
+        $VirtualCursor.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $f)
+        $script:vCurState.active = $true
+    }
+    $script:vCurState.tx = $nx
+    $script:vCurState.ty = $ny
+    $script:vCurState.idleTicks = 0
+    if (-not $livingTimer.IsEnabled) { $livingTimer.Start() }
+}
+$script:livingState = @{
+    active  = $false
+    phase   = 'idle'
+    words   = @()
+    wIdx    = 0
+    wait    = 0
+    holdMs  = 3600
+    floatT  = 0.0
+}
+
+function Show-LivingCard {
+    param([string]$Text, [string]$Pos = 'auto', [int]$PxX = 0, [int]$PxY = 0, [int]$DurMs = 3600)
+    if (-not $Text -or -not $LivingCard) { return }
+
+    $winW = if ($primaryWin.ActualWidth -gt 0) { $primaryWin.ActualWidth } else { 1280.0 }
+    $winH = if ($primaryWin.ActualHeight -gt 0) { $primaryWin.ActualHeight } else { 720.0 }
+    $pLeft = $primaryWin.Left
+    $pTop  = $primaryWin.Top
+
+    # Pre-measure with full text so placement is accurate and never jumps
+    $LivingText.Text = $Text
+    $LivingCard.Visibility = [System.Windows.Visibility]::Visible
+    $LivingCard.Measure([System.Windows.Size]::new(440, 600))
+    $cw = [Math]::Max(160.0, [Math]::Min(440.0, $LivingCard.DesiredSize.Width))
+    $ch = [Math]::Max(58.0, $LivingCard.DesiredSize.Height)
+
+    $margin = 36.0
+    $topSafe = 86.0
+    $tx = 0.0
+    $ty = 0.0
+
+    if ($PxX -gt 0 -or $PxY -gt 0) {
+        $tx = ($PxX * $script:dpiScaleX) - $pLeft
+        $ty = ($PxY * $script:dpiScaleY) - $pTop
+    } else {
+        switch ($Pos) {
+            'center'       { $tx = ($winW - $cw) / 2.0; $ty = ($winH - $ch) / 2.0 }
+            'bottom'       { $tx = ($winW - $cw) / 2.0; $ty = $winH - $ch - 76.0 }
+            'top-left'     { $tx = $margin; $ty = $topSafe }
+            'top-right'    { $tx = $winW - $cw - $margin; $ty = $topSafe }
+            'bottom-left'  { $tx = $margin; $ty = $winH - $ch - 76.0 }
+            'bottom-right' { $tx = $winW - $cw - $margin; $ty = $winH - $ch - 76.0 }
+            default {
+                # 'auto' or 'bottom': calm lower-center spot, cleanly away from cursor and top island
+                $tx = ($winW - $cw) / 2.0
+                $ty = $winH - $ch - 92.0
+            }
+            'cursor' {
+                $pt = New-Object AgyPilotNative+POINT
+                if ([AgyPilotNative]::GetCursorPos([ref]$pt)) {
+                    $cx = ($pt.X * $script:dpiScaleX) - $pLeft
+                    $cy = ($pt.Y * $script:dpiScaleY) - $pTop
+                    $tx = if ($cx + $cw + 56.0 -le $winW) { $cx + 28.0 } else { $cx - $cw - 28.0 }
+                    $ty = if ($cy + $ch + 68.0 -le $winH) { $cy + 22.0 } else { $cy - $ch - 22.0 }
+                } else {
+                    $tx = ($winW - $cw) / 2.0
+                    $ty = $winH - $ch - 92.0
+                }
+            }
+        }
+    }
+
+    $tx = [Math]::Max($margin, [Math]::Min($winW - $cw - $margin, $tx))
+    $ty = [Math]::Max($topSafe, [Math]::Min($winH - $ch - 56.0, $ty))
+
+    [System.Windows.Controls.Canvas]::SetLeft($LivingCard, $tx)
+    [System.Windows.Controls.Canvas]::SetTop($LivingCard, $ty)
+
+    $LivingText.Text = ''
+    $script:livingState.active = $true
+    $script:livingState.phase  = 'words'
+    $script:livingState.words  = $Text.Split(' ')
+    $script:livingState.wIdx   = 0
+    $script:livingState.wait   = 6
+    $script:livingState.holdMs = [Math]::Max(1200, $DurMs)
+    $script:livingState.floatT = 0.0
+
+    $LivingCard.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $null)
+    $LivingMove.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $null)
+    $LivingScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $null)
+    $LivingScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $null)
+
+    $easeExp = New-Object System.Windows.Media.Animation.ExponentialEase
+    $easeExp.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+    $easeExp.Exponent = 6.0
+    $easeBack = New-Object System.Windows.Media.Animation.BackEase
+    $easeBack.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseOut
+    $easeBack.Amplitude = 0.16
+
+    $dFade = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(220))
+    $dSpring = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(380))
+
+    $LivingMove.Y = 0.0
+    $fIn = [System.Windows.Media.Animation.DoubleAnimation]::new(0.0, 1.0, $dFade); $fIn.EasingFunction = $easeExp
+    $mAnim = [System.Windows.Media.Animation.DoubleAnimation]::new(22.0, 0.0, $dSpring); $mAnim.EasingFunction = $easeBack
+    $sxAnim = [System.Windows.Media.Animation.DoubleAnimation]::new(0.86, 1.0, $dSpring); $sxAnim.EasingFunction = $easeBack
+    $syAnim = [System.Windows.Media.Animation.DoubleAnimation]::new(0.82, 1.0, $dSpring); $syAnim.EasingFunction = $easeBack
+
+    $LivingCard.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fIn)
+    $LivingMove.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $mAnim)
+    $LivingScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $sxAnim)
+    $LivingScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $syAnim)
+
+    if (-not $livingTimer.IsEnabled) { $livingTimer.Start() }
+}
+
+$livingTimer = New-Object System.Windows.Threading.DispatcherTimer
+$livingTimer.Interval = [TimeSpan]::FromMilliseconds(20)
+$livingTimer.Add_Tick({
+    $anyActive = $false
+    if ($script:vCurState.active) {
+        $anyActive = $true
+        $VCurGradRot.Angle = ($VCurGradRot.Angle + 2.4) % 360
+        $dx = $script:vCurState.tx - $script:vCurState.x
+        $dy = $script:vCurState.ty - $script:vCurState.y
+        if ([Math]::Abs($dx) -gt 0.4 -or [Math]::Abs($dy) -gt 0.4) {
+            $script:vCurState.x += $dx * 0.22
+            $script:vCurState.y += $dy * 0.22
+            [System.Windows.Controls.Canvas]::SetLeft($VirtualCursor, $script:vCurState.x - 15)
+            [System.Windows.Controls.Canvas]::SetTop($VirtualCursor, $script:vCurState.y - 15)
+            $script:vCurState.idleTicks = 0
+        } else {
+            $script:vCurState.idleTicks++
+            if ($script:vCurState.idleTicks -gt 160) {
+                $script:vCurState.active = $false
+                $ease = New-Object System.Windows.Media.Animation.SineEase; $ease.EasingMode = 'EaseInOut'
+                $fOut = [System.Windows.Media.Animation.DoubleAnimation]::new(1.0, 0.0, [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(320))); $fOut.EasingFunction = $ease
+                $fOut.Add_Completed({ if (-not $script:vCurState.active) { $VirtualCursor.Visibility = [System.Windows.Visibility]::Collapsed } })
+                $VirtualCursor.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fOut)
+            }
+        }
+    }
+    if (-not $script:livingState.active) {
+        if (-not $anyActive) { $livingTimer.Stop() }
+        return
+    }
+    $script:livingState.floatT += 0.048
+    $breathe = 1.0 + 0.10 * [Math]::Sin($script:livingState.floatT * 1.2)
+    $LivingDotScale.ScaleX = $breathe
+    $LivingDotScale.ScaleY = $breathe
+    $LivingDotRot.Angle = ($LivingDotRot.Angle + 1.0) % 360
+
+    if ($script:livingState.phase -eq 'words') {
+        $script:livingState.wait--
+        if ($script:livingState.wait -le 0) {
+            if ($script:livingState.wIdx -lt $script:livingState.words.Count) {
+                $w = $script:livingState.words[$script:livingState.wIdx]
+                $LivingText.Text = if ($script:livingState.wIdx -eq 0) { $w } else { $LivingText.Text + ' ' + $w }
+                $script:livingState.wIdx++
+                $script:livingState.wait = 4
+            } else {
+                $script:livingState.phase = 'hold'
+                $script:livingState.wait = [int]($script:livingState.holdMs / 20)
+            }
+        }
+        return
+    }
+
+    if ($script:livingState.phase -eq 'hold') {
+        $script:livingState.wait--
+        if ($script:livingState.wait -le 0) {
+            $script:livingState.phase = 'out'
+            $ease = New-Object System.Windows.Media.Animation.ExponentialEase
+            $ease.EasingMode = [System.Windows.Media.Animation.EasingMode]::EaseIn
+            $ease.Exponent = 3.5
+            $dOut = [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(240))
+            $fOut = [System.Windows.Media.Animation.DoubleAnimation]::new(1.0, 0.0, $dOut); $fOut.EasingFunction = $ease
+            $yOut = [System.Windows.Media.Animation.DoubleAnimation]::new(0.0, 10.0, $dOut); $yOut.EasingFunction = $ease
+            $sOut = [System.Windows.Media.Animation.DoubleAnimation]::new(1.0, 0.94, $dOut); $sOut.EasingFunction = $ease
+            $fOut.Add_Completed({
+                if ($script:livingState.phase -eq 'out') {
+                    $LivingCard.Visibility = [System.Windows.Visibility]::Collapsed
+                    $script:livingState.active = $false
+                    $script:livingState.phase = 'idle'
+                    if (-not $script:vCurState.active) { $livingTimer.Stop() }
+                }
+            })
+            $LivingCard.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $fOut)
+            $LivingMove.BeginAnimation([System.Windows.Media.TranslateTransform]::YProperty, $yOut)
+            $LivingScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $sOut)
+            $LivingScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $sOut)
+        }
+    }
+})
 
 function Trigger-ClickRipple {
     if ($script:ripHwnd -eq [IntPtr]::Zero) { return }
@@ -950,13 +1474,20 @@ function Trigger-ClickRipple {
         $RippleScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $scaleAnim)
         $RippleScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $scaleAnim)
         $ClickRipple.BeginAnimation([System.Windows.UIElement]::OpacityProperty, $opAnim)
+        if ($script:vCurState.active -and $VCurScale) {
+            $sq = New-Object System.Windows.Media.Animation.DoubleAnimation(0.78, 1.0, [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(180)))
+            $sq.EasingFunction = $ease
+            $VCurScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleXProperty, $sq)
+            $VCurScale.BeginAnimation([System.Windows.Media.ScaleTransform]::ScaleYProperty, $sq)
+        }
     }
 }
 
 function Close-AllWindows {
     $pollTimer.Stop()
+    if ($livingTimer) { $livingTimer.Stop() }
     [AgyPilotNative]::RestoreSystemCursors()
-    Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+    if (Test-Path $PidFile) { Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue }
     $ripWin.Close()
     foreach ($m in $script:monWindows) { if (-not $m.isPrimary) { $m.win.Close() } }
     $primaryWin.Close()
@@ -1049,6 +1580,18 @@ $pollTimer.Add_Tick({
                     $script:lastRippleAt = [long]$data.rippleAt
                     Trigger-ClickRipple
                 }
+                if ($data.cursorAt -and [long]$data.cursorAt -gt $script:lastCursorAt -and $null -ne $data.cursorX -and $null -ne $data.cursorY) {
+                    $script:lastCursorAt = [long]$data.cursorAt
+                    Move-VirtualCursorTarget -PxX ([int]$data.cursorX) -PxY ([int]$data.cursorY)
+                }
+                if ($data.sayAt -and [long]$data.sayAt -gt $script:lastSayAt -and $data.say) {
+                    $script:lastSayAt = [long]$data.sayAt
+                    $sPos = if ($data.sayPos) { [string]$data.sayPos } else { 'auto' }
+                    $sX   = if ($null -ne $data.sayX) { [int]$data.sayX } else { 0 }
+                    $sY   = if ($null -ne $data.sayY) { [int]$data.sayY } else { 0 }
+                    $sDur = if ($null -ne $data.sayDurationMs) { [int]$data.sayDurationMs } else { 3600 }
+                    Show-LivingCard -Text ([string]$data.say) -Pos $sPos -PxX $sX -PxY $sY -DurMs $sDur
+                }
                 if ($data.state -eq 'stopping') {
                     $script:stopping = $true
                     Start-FadeOutAndClose
@@ -1056,7 +1599,7 @@ $pollTimer.Add_Tick({
                 } elseif ($data.state) {
                     Apply-Theme $data.state
                 }
-                if ($data.updatedAt) { $script:lastUpdateMs = [long]$data.updatedAt }
+                if ($data.updatedAt -and [long]$data.updatedAt -gt $script:lastUpdateMs) { $script:lastUpdateMs = [long]$data.updatedAt }
             } catch {}
         }
     }
@@ -1075,6 +1618,8 @@ $primaryWin.Add_Loaded({
     if ($src -and $src.CompositionTarget) {
         $dx = $src.CompositionTarget.TransformFromDevice.M11
         $dy = $src.CompositionTarget.TransformFromDevice.M22
+        $script:dpiScaleX = $dx
+        $script:dpiScaleY = $dy
         $script:ripHalfPxX = [int][Math]::Round(40.0 / $dx)
         $script:ripHalfPxY = [int][Math]::Round(40.0 / $dy)
     }

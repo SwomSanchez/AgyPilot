@@ -29,8 +29,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $ap -Action polylines -Steps
 # 3. High-detail artwork/portrait planning (100% native C# inside AgyPilotNative.dll, zero Python!)
 powershell -NoProfile -ExecutionPolicy Bypass -File $ap -Action paintplan -ImagePath "$env:TEMP\ref.png" -X 720 -Y 310 -W 480 -H 580 -Colors 14 -OutPath "$env:TEMP\plan.json"
 
-# 4. Prefer single-process -Action batch -StepsFile for multi-step GUI workflows (10x faster, zero re-spawn overhead!)
-# Supported batch ops: launch, focus, maximize, waitwindow, guard, ui, uiclick, uiinvoke, uiset, move, click, drag, scroll, type, hotkey, waitchange, polylines, status, sleep, screenshot, gridshot
+# 4. Living floating message card (no header, no timer bar; anywhere on screen)
+powershell -NoProfile -ExecutionPolicy Bypass -File $ap -Action say -Message "Buradayım — bir şey sorman yeterli." -Position auto -DurationMs 3600
+# Supported -Position values: auto (near cursor), cursor, center, bottom, top-left, top-right, bottom-left, bottom-right, or explicit -X / -Y
+
+# 5. Prefer single-process -Action batch -StepsFile for multi-step GUI workflows (10x faster, zero re-spawn overhead!)
+# Supported batch ops: launch, focus, maximize, waitwindow, guard, ui, uiclick, uiinvoke, uiset, move, click, drag, scroll, type, hotkey, waitchange, polylines, status, say, sleep, screenshot, gridshot
 # Guard fields on any step: expectedTitle (aborts with ABORTED_GUARD: MODAL_OPEN:... or FOREGROUND_MISMATCH:... if blocked), allowModal=$true
 $steps = @(
   @{ action='launch'; target='C:\Windows\System32\notepad.exe'; message='Opening Notepad...' },
