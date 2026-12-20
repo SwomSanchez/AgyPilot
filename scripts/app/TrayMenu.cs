@@ -178,6 +178,11 @@ namespace AgyPilotApp {
                 CenterIsland();
             }));
 
+            TextBlock dummy3;
+            stack.Children.Add(MakeTrayMenuItem("\uE895", tr ? "Güncelleme kontrol et" : "Check for updates", null, false, out dummy3, () => {
+                CheckForUpdatesAsync(true);
+            }));
+
             stack.Children.Add(new Border {
                 Height = 1, Margin = new Thickness(8, 5, 8, 5),
                 Background = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255))

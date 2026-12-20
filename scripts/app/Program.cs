@@ -143,7 +143,7 @@ namespace AgyPilotApp {
         const string SparkleData = "M 10.95,2.1 C 11.35,0.55 12.65,0.55 13.05,2.1 C 14.3,7.5 16.5,9.7 21.9,10.95 C 23.45,11.35 23.45,12.65 21.9,13.05 C 16.5,14.3 14.3,16.5 13.05,21.9 C 12.65,23.45 11.35,23.45 10.95,21.9 C 9.7,16.5 7.5,14.3 2.1,13.05 C 0.55,12.65 0.55,11.35 2.1,10.95 C 7.5,9.7 9.7,7.5 10.95,2.1 Z";
 
         [STAThread]
-        static void Main() {
+        static void Main(string[] args) {
             Win32.SetProcessDPIAware();
             bool created;
             _mutex = new Mutex(true, "Local\\AgyPilotAppSingleton", out created);
@@ -151,6 +151,9 @@ namespace AgyPilotApp {
 
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { try { File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agypilot_crash.txt"), e.ExceptionObject.ToString()); } catch { } };
             _cfg.Lang = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "tr" ? "tr" : "en";
+            for (int i = 0; i < args.Length - 1; i++) {
+                if (args[i] == "--lang" && (args[i + 1] == "en" || args[i + 1] == "tr")) _cfg.Lang = args[i + 1];
+            }
 
             var app = new Application();
             app.DispatcherUnhandledException += (s, e) => { try { File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "agypilot_crash.txt"), e.Exception.ToString()); } catch { } e.Handled = true; };
@@ -193,6 +196,7 @@ namespace AgyPilotApp {
                 }
             };
             StartTimers();
+            ScheduleStartupUpdateCheck();
             ApplyLang();
 
             // Friendly opening greeting to prove exe launched cleanly

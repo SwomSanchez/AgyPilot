@@ -607,6 +607,16 @@ namespace AgyPilotApp {
         }
 
         static void RespondConfirm(bool approved) {
+            if (_updateConfirmActive) {
+                _updateConfirmActive = false;
+                AnimateIslandState("rest");
+                if (approved) {
+                    ApplyUpdateAndRestart();
+                } else {
+                    SetOverlayGlow(false);
+                }
+                return;
+            }
             try {
                 var payload = new Dictionary<string, object> {
                     { "approved", approved },
